@@ -20,6 +20,10 @@ pub struct Shared {
     pub show_window: bool,
     /// The local LLM, kept loaded by `llm_bridge`.
     pub llm: LlmState,
+    /// Whether Ollama answers, checked while the mode "Ask a local LLM" is on; None otherwise.
+    pub ollama_running: Option<bool>,
+    /// Asked by the window: load the model (never on its own). Forgotten when the mode is off.
+    pub llm_wanted: bool,
     /// Asked by the window: unload the other models so ours can load.
     pub llm_unload_others: bool,
     /// Bytes of memory the loaded model takes, when known.
@@ -28,6 +32,10 @@ pub struct Shared {
     pub off_at: Option<chrono::DateTime<chrono::Local>>,
     /// When the last request or notification was recorded: `autooff` counts inactivity from it.
     pub last_activity: Option<std::time::Instant>,
+    /// A newer release found by `updater`, offered in the tray menu.
+    pub update: Option<String>,
+    /// While `updater` downloads and installs it.
+    pub updating: bool,
     pub error: Option<String>,
 }
 
@@ -49,10 +57,14 @@ impl State {
             access: Access::Unknown,
             show_window: false,
             llm: LlmState::Off,
+            ollama_running: None,
+            llm_wanted: false,
             llm_unload_others: false,
             llm_memory: None,
             off_at: None,
             last_activity: None,
+            update: None,
+            updating: false,
             error: None,
         };
         State { inner: Arc::new(Mutex::new(shared)), store }
@@ -112,7 +124,7 @@ mod tests {
     #[test]
     fn writes_the_log_file_only_when_turned_on() {
         let dir = std::env::temp_dir().join(format!("yyy-state-{}", std::process::id()));
-        let log = dir.join("clicks.jsonl");
+        let log = dir.join("history.jsonl");
         let state = State::new(ConfigStore { path: dir.join("config.json") });
         state.record(vec![event()]);
         assert!(!log.exists());

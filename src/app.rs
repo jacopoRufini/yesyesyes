@@ -23,13 +23,15 @@ pub struct App {
     /// The one recent click whose whole text is shown.
     expanded: Option<u64>,
     log_path: String,
+    /// The window asking whether to go back to the default log path is open.
+    confirm_default_path: bool,
     gate_regex: String,
     /// One wildcard per line.
     gate_wildcards: String,
     /// A request typed to try the regex or the wildcards, never saved.
     gate_try: String,
     llm: llm_panel::LlmPanel,
-    /// Recent requests shown: of this chat only, and with these words.
+    /// Prompt history shown: of this chat only, and with these words.
     log_chat: Option<String>,
     log_search: String,
 }
@@ -41,6 +43,7 @@ impl App {
         crate::gate_server::start(state.clone(), cc.egui_ctx.clone());
         crate::llm_bridge::start(state.clone(), cc.egui_ctx.clone());
         crate::autooff::start(state.clone(), cc.egui_ctx.clone());
+        crate::updater::start(state.clone(), cc.egui_ctx.clone());
         let tray = match Tray::new(state.clone(), cc.egui_ctx.clone()) {
             Ok(tray) => Some(tray),
             Err(e) => {
@@ -55,7 +58,7 @@ impl App {
             let config = &state.lock().config;
             (config.log.path.clone().unwrap_or_default(), config.gate.regex.clone(), config.gate.wildcards.clone(), llm_panel::LlmPanel::new(&config.gate.llm))
         };
-        App { state, tray, new_app: String::new(), new_action: String::new(), form_error: None, expanded: None, log_path, gate_regex, gate_wildcards, gate_try: String::new(), llm, log_chat: None, log_search: String::new() }
+        App { state, tray, new_app: String::new(), new_action: String::new(), form_error: None, expanded: None, log_path, confirm_default_path: false, gate_regex, gate_wildcards, gate_try: String::new(), llm, log_chat: None, log_search: String::new() }
     }
 
     /// Off by default. The path field shows the default of this OS until the user types another.
@@ -67,13 +70,11 @@ impl App {
         if !save {
             return;
         }
-        ui.horizontal(|ui| {
-            let default = clicklog::default_path().display().to_string();
-            let field = egui::TextEdit::singleline(&mut self.log_path).hint_text(default).desired_width(ui.available_width() - 170.0);
-            let response = ui.add(field);
-            if response.lost_focus() {
-                let typed = self.log_path.trim().to_string();
-                self.state.update(|c| c.log.path = (!typed.is_empty()).then_some(typed));
+        // Right to left: the buttons take their own width first, the field fills what is left.
+        let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.add_enabled(!self.log_path.is_empty(), egui::Button::new("Use default path")).clicked() {
+                self.confirm_default_path = true;
             }
             if ui.button("Choose…").clicked()
                 && let Some(path) = choose_log_file(&self.log_path)
@@ -82,19 +83,35 @@ impl App {
                 let chosen = self.log_path.clone();
                 self.state.update(|c| c.log.path = Some(chosen));
             }
-            if ui.add_enabled(!self.log_path.is_empty(), egui::Button::new("Default")).clicked() {
-                self.log_path.clear();
-                self.state.update(|c| c.log.path = None);
+            let default = clicklog::default_path().display().to_string();
+            let field = egui::TextEdit::singleline(&mut self.log_path).hint_text(default).desired_width(ui.available_width());
+            if ui.add(field).lost_focus() {
+                let typed = self.log_path.trim().to_string();
+                self.state.update(|c| c.log.path = (!typed.is_empty()).then_some(typed));
             }
         });
+        if self.confirm_default_path {
+            let text = format!("The history is saved to {} from now on. The file you chose is kept as it is.", clicklog::default_path().display());
+            match confirm(ui.ctx(), "log-default-path", "Use the default path?", &text, "Use default path") {
+                Some(true) => {
+                    self.log_path.clear();
+                    self.state.update(|c| c.log.path = None);
+                    self.confirm_default_path = false;
+                }
+                Some(false) => self.confirm_default_path = false,
+                None => {}
+            }
+        }
     }
 
     /// What yesyesyes answers to Claude Code's permission requests, through the hook.
     fn gate_options(&mut self, ui: &mut egui::Ui, mode: Mode) {
         let mut chosen = mode;
-        egui::ComboBox::from_id_salt("gate-mode").width(320.0).selected_text(mode.label()).show_ui(ui, |ui| {
+        // Allow everything stands out in red, in the list and once chosen.
+        let text = |option: Mode| if option == Mode::Allow { RichText::new(option.label()).color(ERROR) } else { RichText::new(option.label()) };
+        egui::ComboBox::from_id_salt("gate-mode").width(320.0).selected_text(text(mode)).show_ui(ui, |ui| {
             for option in Mode::ALL {
-                ui.selectable_value(&mut chosen, option, option.label());
+                ui.selectable_value(&mut chosen, option, text(option));
             }
         });
         if chosen != mode {
@@ -110,12 +127,9 @@ impl App {
                 ui.label(RichText::new("Claude is told each request was denied by yesyesyes.").weak());
             }
             Mode::Opinion => {
-                ui.label(format!(
-                    "A Bash command ending with {tag}ACCEPT runs without asking you; {tag}ASK, no tag and every other tool are asked as usual.",
-                    tag = gate::OPINION_TAG
-                ));
-                ui.colored_label(ERROR, "Claude rates its own requests, and text it reads can make it write ACCEPT: an experiment, not a safeguard.");
-                ui.label(RichText::new(format!("Tell Claude in CLAUDE.md: end every Bash command with {tag}ACCEPT or {tag}ASK.", tag = gate::OPINION_TAG)).weak());
+                ui.label("This mode requires an extra step of configuration in your CLAUDE.md (the project's or the global one): see README.md for more information.");
+                ui.label(format!("This mode only reads the two possible strings {tag}ACCEPT or {tag}ASK, and obeys them.", tag = gate::OPINION_TAG));
+                ui.colored_label(WARNING, "It is not safe to let Claude rate its own requests: this mode is vulnerable to prompt injection.");
             }
             Mode::Regex | Mode::Wildcard => {
                 let wildcard = chosen == Mode::Wildcard;
@@ -128,7 +142,7 @@ impl App {
                     if wildcard {
                         ui.label("Wildcards");
                         let field = egui::TextEdit::multiline(&mut self.gate_wildcards)
-                            .hint_text("Bash: git status*\nBash: cargo test*\nRead: *")
+                            .hint_text("git status*\ncargo test*\nRead: *")
                             .code_editor()
                             .desired_rows(4)
                             .desired_width(f32::INFINITY);
@@ -138,7 +152,7 @@ impl App {
                         }
                     } else {
                         ui.label("Regex");
-                        let field = egui::TextEdit::singleline(&mut self.gate_regex).hint_text("Bash: git (status|diff)( .*)?").code_editor().desired_width(f32::INFINITY);
+                        let field = egui::TextEdit::singleline(&mut self.gate_regex).hint_text("git (status|diff)( .*)?").code_editor().desired_width(f32::INFINITY);
                         if ui.add(field).changed() {
                             let regex = self.gate_regex.clone();
                             self.state.update(|c| c.gate.regex = regex);
@@ -153,23 +167,16 @@ impl App {
                     }
                     ui.end_row();
 
-                    ui.label("");
-                    const CHAINED: &str = "Bash commands with ; & | ` $( > < or a new line are always asked.";
-                    let help = if wildcard {
-                        RichText::new(format!("One per line, matched against the whole Tool: input; * is any text. {CHAINED}")).weak().small()
-                    } else {
-                        match gate::compile(&self.gate_regex, settings.ignore_case) {
-                            Err(_) => RichText::new("Not a valid regex: every request is asked.").color(ERROR).small(),
-                            Ok(_) => RichText::new(format!("Matched against the whole Tool: input, e.g. Bash: git status. {CHAINED}")).weak().small(),
-                        }
-                    };
-                    ui.add(egui::Label::new(help).wrap());
-                    ui.end_row();
+                    if !wildcard && gate::compile(&self.gate_regex, settings.ignore_case).is_err() {
+                        ui.label("");
+                        ui.label(RichText::new("Not a valid regex: every request is asked.").color(ERROR).small());
+                        ui.end_row();
+                    }
 
                     ui.label("Test with");
                     ui.horizontal(|ui| {
                         let width = ui.available_width() - if verdict.is_some() { 100.0 } else { 0.0 };
-                        ui.add(egui::TextEdit::singleline(&mut self.gate_try).hint_text("Bash: git status").code_editor().desired_width(width));
+                        ui.add(egui::TextEdit::singleline(&mut self.gate_try).hint_text("git status, or Read: {…}").code_editor().desired_width(width));
                         if let Some((decision, _)) = &verdict {
                             let (text, color) = if *decision == Decision::Allow { ("Match", MATCH) } else { ("No match", ERROR) };
                             pill(ui, text, color);
@@ -245,9 +252,10 @@ impl eframe::App for App {
             #[cfg(target_os = "macos")]
             crate::macos_app::show_in_dock(false);
         }
-        let (show, enabled) = {
+        let (show, enabled, update) = {
             let mut shared = self.state.lock();
-            (std::mem::take(&mut shared.show_window), shared.config.enabled)
+            let update = shared.update.clone().map(|version| (version, shared.updating));
+            (std::mem::take(&mut shared.show_window), shared.config.enabled, update)
         };
         if show {
             #[cfg(target_os = "macos")]
@@ -262,6 +270,7 @@ impl eframe::App for App {
         }
         if let Some(tray) = &self.tray {
             tray.sync(enabled);
+            tray.sync_update(update);
         }
     }
 
@@ -277,16 +286,21 @@ impl eframe::App for App {
                     ui.colored_label(ERROR, message);
                 }
 
-                ui.horizontal(|ui| {
-                    ui.label("Answer Claude through");
-                    channel_picker(ui, &self.state, &config);
-                    ui.add_space(16.0);
-                    auto_off_picker(ui, &self.state, &config, off_at);
-                    ui.add_space(16.0);
+                ui.heading("Configuration");
+                section(ui, |ui| {
                     let mut at_login = login::is_enabled();
                     if ui.checkbox(&mut at_login, "Launch at login").changed() {
                         self.state.lock().error = login::set(at_login).err().map(|e| format!("Could not change Launch at Login: {e}"));
                     }
+                    let mut check_updates = config.check_updates;
+                    if crate::updater::available() && ui.checkbox(&mut check_updates, "Check for updates once a day").changed() {
+                        self.state.update(|c| c.check_updates = check_updates);
+                    }
+                    ui.horizontal(|ui| auto_off_picker(ui, &self.state, &config, off_at));
+                    ui.horizontal(|ui| {
+                        ui.label("Answer Claude through");
+                        channel_picker(ui, &self.state, &config);
+                    });
                 });
 
                 let channel = config.enabled.then_some(config.channel);
@@ -297,6 +311,12 @@ impl eframe::App for App {
                     ui.add_space(4.0);
                     ui.heading("Notifications");
                     ui.label(RichText::new("When a notification mentions the app, press the button with that exact label.").weak());
+                    ui.colored_label(
+                        ERROR,
+                        "This mode always accepts whatever Claude asks. Claude's messages rarely fit in a notification and may be cut, \
+                         so you cannot judge a command by what the notification shows. For more control over each command use HTTP, \
+                         if your company's policies allow Claude Code hooks.",
+                    );
                     section(ui, |ui| {
                         egui::ScrollArea::vertical().id_salt("rules").max_height(170.0).show(ui, |ui| {
                             egui::Grid::new("rules-grid").num_columns(3).striped(true).min_col_width(150.0).spacing([16.0, 8.0]).show(ui, |ui| {
@@ -334,15 +354,15 @@ impl eframe::App for App {
 
                 if channel == Some(Channel::ClaudeCode) {
                     ui.add_space(4.0);
-                    ui.heading("Claude Code requests");
-                    ui.label(RichText::new("Answered before any prompt or notification, through the hook in the README.").weak());
+                    ui.heading("HTTP");
+                    ui.label(RichText::new("This mode requires an extra step of configuration: see README.md for more information.").weak());
+                    ui.label(RichText::new("Every time Claude asks you something, it first calls a local HTTP server, which can accept the request or leave it to you.").weak());
+                    ui.label(RichText::new("The request carries the whole command, so there are many ways to decide whether to accept it.").weak());
                     section(ui, |ui| self.gate_options(ui, config.gate.mode));
                 }
 
                 ui.add_space(4.0);
-                ui.heading("Recent requests");
-                let kept = if config.log.save { "also saved to the log file below" } else { "it stays in memory only, until you quit" };
-                ui.label(RichText::new(format!("The last 100, newest first (asked: seen while off, or left to you). Click a line to see what Claude asked, whole; {kept}.")).weak());
+                ui.heading("Prompt History");
                 self.log_file_options(ui, &config.log);
                 let events: Vec<ClickEvent> = events.into_iter().collect();
                 let chats = crate::core::chats(&events);
@@ -415,7 +435,7 @@ fn channel_picker(ui: &mut egui::Ui, state: &State, config: &crate::core::Config
     let label = |choice: Option<Channel>| match choice {
         None => "Off",
         Some(Channel::Notifications) => "Notifications",
-        Some(Channel::ClaudeCode) => "Claude Code requests",
+        Some(Channel::ClaudeCode) => "HTTP",
     };
     let mut chosen = current;
     egui::ComboBox::from_id_salt("channel").selected_text(label(current)).show_ui(ui, |ui| {
@@ -505,6 +525,8 @@ fn text_block(ui: &mut egui::Ui, text: &str) {
 const ERROR: Color32 = Color32::from_rgb(210, 70, 50);
 const MATCH: Color32 = Color32::from_rgb(46, 160, 67);
 const ASK: Color32 = Color32::from_rgb(205, 140, 30);
+/// Yellow that stays readable on light and dark backgrounds.
+const WARNING: Color32 = Color32::from_rgb(215, 170, 0);
 
 fn access_hint(access: &Access) -> Option<String> {
     match access {
@@ -518,6 +540,27 @@ fn pill(ui: &mut egui::Ui, text: &str, color: Color32) {
     egui::Frame::new().fill(color.gamma_multiply(0.2)).corner_radius(10.0).inner_margin(egui::Margin::symmetric(10, 3)).show(ui, |ui| {
         ui.label(RichText::new(text).color(color).strong());
     });
+}
+
+/// A window over the others asking to confirm `action`: Some(true) confirmed, Some(false)
+/// cancelled (also by Escape or a click outside), None while it is open.
+fn confirm(ctx: &egui::Context, id: &str, title: &str, text: &str, action: &str) -> Option<bool> {
+    let mut answer = None;
+    let modal = egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
+        ui.set_max_width(380.0);
+        ui.heading(title);
+        ui.label(text);
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button(action).clicked() {
+                answer = Some(true);
+            }
+            if ui.button("Cancel").clicked() {
+                answer = Some(false);
+            }
+        });
+    });
+    answer.or(modal.should_close().then_some(false))
 }
 
 fn section(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {

@@ -41,7 +41,7 @@ pub struct Config {
     pub enabled: bool,
     #[serde(default)]
     pub channel: Channel,
-    #[serde(default)]
+    #[serde(default = "default_rules")]
     pub rules: Vec<Rule>,
     #[serde(default)]
     pub log: LogSettings,
@@ -51,6 +51,9 @@ pub struct Config {
     /// Minutes after which yesyesyes turns itself off, so it is not left on by mistake; 0: never.
     #[serde(default = "auto_off_minutes")]
     pub auto_off_minutes: u32,
+    /// Look for a newer release once a day and offer it in the tray menu (`updater`).
+    #[serde(default = "yes")]
+    pub check_updates: bool,
 }
 
 /// Saving the clicks to a file: off by default. No path means the default one of the OS.
@@ -72,9 +75,14 @@ fn yes() -> bool {
     true
 }
 
+/// Claude Desktop's own button, there from the start: it can be removed like any other rule.
+fn default_rules() -> Vec<Rule> {
+    vec![Rule::new("Claude", "Allow once")]
+}
+
 impl Default for Config {
     fn default() -> Self {
-        Config { enabled: true, channel: Channel::Notifications, rules: Vec::new(), log: LogSettings::default(), gate: GateSettings::default(), auto_off_minutes: AUTO_OFF_MINUTES }
+        Config { enabled: true, channel: Channel::Notifications, rules: default_rules(), log: LogSettings::default(), gate: GateSettings::default(), auto_off_minutes: AUTO_OFF_MINUTES, check_updates: true }
     }
 }
 
@@ -135,7 +143,7 @@ mod tests {
 
     #[test]
     fn add_rejects_invalid_and_duplicate() {
-        let mut c = Config::default();
+        let mut c = Config { rules: Vec::new(), ..Config::default() };
         assert_eq!(c.add(Rule::new(" ", "x")), AddResult::Invalid);
         assert_eq!(c.add(Rule::new("Claude", "Allow once")), AddResult::Added);
         assert_eq!(c.add(Rule::new("claude", " allow once ")), AddResult::Duplicate);
@@ -147,9 +155,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("yyy-{}-{:?}", std::process::id(), std::thread::current().id()));
         let store = ConfigStore { path: dir.join("config.json") };
         assert_eq!(store.load(), Config::default());
-        let log = LogSettings { save: true, path: Some("~/clicks.jsonl".into()) };
+        let log = LogSettings { save: true, path: Some("~/history.jsonl".into()) };
         let gate = GateSettings { mode: crate::core::gate::Mode::Regex, regex: "Bash: ls".into(), ignore_case: false, ..GateSettings::default() };
-        let c = Config { enabled: false, channel: Channel::ClaudeCode, rules: vec![Rule::new("Claude", "Allow once")], log, gate, auto_off_minutes: 30 };
+        let c = Config { enabled: false, channel: Channel::ClaudeCode, rules: vec![Rule::new("Claude", "Allow once")], log, gate, auto_off_minutes: 30, check_updates: false };
         store.save(&c).unwrap();
         assert_eq!(store.load(), c);
         std::fs::remove_dir_all(dir).unwrap();
@@ -162,5 +170,12 @@ mod tests {
         assert_eq!(c.channel, Channel::Notifications);
         assert!(!c.log.save, "the log file is off by default");
         assert_eq!(c.rules, vec![Rule::new("Claude", "Allow once")]);
+    }
+
+    #[test]
+    fn starts_with_claudes_allow_once_and_keeps_it_removed() {
+        assert_eq!(Config::default().rules, vec![Rule::new("Claude", "Allow once")]);
+        assert_eq!(serde_json::from_str::<Config>("{}").unwrap().rules, Config::default().rules);
+        assert!(serde_json::from_str::<Config>(r#"{"rules":[]}"#).unwrap().rules.is_empty());
     }
 }

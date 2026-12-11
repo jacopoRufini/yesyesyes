@@ -21,6 +21,9 @@ jobs:
           - os: ubuntu-22.04
             asset: yesyesyes-linux-x86_64.tar.gz
     runs-on: ${{ matrix.os }}
+    env:
+      # Turns on the updater (src/updater.rs): only release builds update themselves.
+      YESYESYES_RELEASE: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -36,6 +39,25 @@ jobs:
 
       - name: Test
         run: cargo test --release
+
+      # The same certificate for every release keeps the Accessibility permission across updates
+      # (an ad hoc signature changes with each build). Skipped while the secrets are not set.
+      - name: Import the signing certificate (macOS)
+        if: runner.os == 'macOS'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          [ -n "$MACOS_CERT_P12" ] || { echo "no MACOS_CERT_P12 secret: signing ad hoc"; exit 0; }
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          security create-keychain -p "" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "" "$keychain"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "" "$keychain"
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
