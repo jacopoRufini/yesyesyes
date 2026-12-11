@@ -18,7 +18,7 @@ rfd = "0.18.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # ksni: the Linux tray talks D-Bus directly, no GTK
-tray-icon = { version = "0.26.1", default-features = false, features = ["ksni"] }
+tray-icon = { version = "0.28.0", default-features = false, features = ["ksni"] }
 ureq = { version = "3", default-features = false, features = ["json"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
