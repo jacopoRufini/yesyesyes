@@ -22,17 +22,18 @@ pub enum Mode {
 }
 
 impl Mode {
-    pub const ALL: [Mode; 7] = [Mode::Ignore, Mode::Allow, Mode::Deny, Mode::Regex, Mode::Wildcard, Mode::Llm, Mode::Opinion];
+    /// In the order the window lists them: the safest first, the riskiest last.
+    pub const ALL: [Mode; 7] = [Mode::Ignore, Mode::Regex, Mode::Wildcard, Mode::Llm, Mode::Opinion, Mode::Deny, Mode::Allow];
 
     pub fn label(self) -> &'static str {
         match self {
-            Mode::Ignore => "Ignore: ask me as usual",
-            Mode::Allow => "Allow everything",
+            Mode::Ignore => "Ask me everything",
+            Mode::Regex => "Allow only what matches the regex",
+            Mode::Wildcard => "Allow only what matches the wildcard",
+            Mode::Llm => "Ask a local LLM",
+            Mode::Opinion => "Follow Claude's opinion (suggested)",
             Mode::Deny => "Deny everything",
-            Mode::Regex => "Allow what matches a regex, ask me the rest",
-            Mode::Wildcard => "Allow what matches a wildcard, ask me the rest",
-            Mode::Llm => "Ask a local LLM (only tried in this window for now)",
-            Mode::Opinion => "Follow Claude's own opinion (experiment)",
+            Mode::Allow => "Allow everything (dangerous)",
         }
     }
 }
@@ -101,7 +102,7 @@ pub fn chains(command: &str) -> bool {
 }
 
 /// The decision and why. Paused, every request is left to the usual prompt.
-/// The option that answers the requests, as the recent requests show it.
+/// The option that answers the requests, as the prompt history shows it.
 pub fn rule(settings: &GateSettings, active: bool) -> String {
     if !active {
         return "Paused".into();
@@ -126,7 +127,7 @@ pub fn decide(settings: &GateSettings, active: bool, tool: &str, text: &str) -> 
         Mode::Ignore => (Decision::Ignore, "set to ask you".into()),
         Mode::Allow => (Decision::Allow, "set to allow everything".into()),
         Mode::Deny => (Decision::Deny, "set to deny everything".into()),
-        Mode::Regex | Mode::Wildcard => by_pattern(settings, &subject(tool, text), (tool == "Bash").then_some(text)),
+        Mode::Regex | Mode::Wildcard => by_pattern(settings, tool, text),
         Mode::Llm => (Decision::Ignore, "the local LLM is only tried in the window for now".into()),
         Mode::Opinion => by_opinion(tool, text),
     }
@@ -151,15 +152,28 @@ fn by_opinion(tool: &str, text: &str) -> (Decision, String) {
     }
 }
 
-/// The decision for a request typed to try the regex or the wildcards: matched exactly as typed,
-/// and checked as a shell command when it starts with `Bash: ` (in any case).
+/// The decision for a request typed to try the regex or the wildcards. `Tool: input` is a request
+/// of that tool (`Bash: ` in any case); anything else is a Bash command, as Claude would send it.
 pub fn try_typed(settings: &GateSettings, typed: &str) -> (Decision, String) {
-    let command = typed.get(..6).filter(|p| p.eq_ignore_ascii_case("Bash: ")).map(|_| &typed[6..]);
-    by_pattern(settings, typed, command)
+    let (tool, text) = split_typed(typed);
+    by_pattern(settings, tool, text)
 }
 
-/// By the regex, or by the wildcards in wildcard mode. `command`: the shell command, for a Bash request.
-fn by_pattern(settings: &GateSettings, subject: &str, command: Option<&str>) -> (Decision, String) {
+/// `Bash: ls` and `ls` are both the Bash command `ls`; `Read: {..}` is a request of Read.
+fn split_typed(typed: &str) -> (&str, &str) {
+    if let Some(command) = typed.get(..6).filter(|p| p.eq_ignore_ascii_case("Bash: ")).map(|_| &typed[6..]) {
+        return ("Bash", command);
+    }
+    match typed.split_once(": ") {
+        Some((tool, input)) if !tool.is_empty() && tool.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') => (tool, input),
+        _ => ("Bash", typed),
+    }
+}
+
+/// By the regex, or by the wildcards in wildcard mode. A Bash command matches with or without the
+/// `Bash: ` in front (`git status*` or `Bash: git status*`); other tools only as `Tool: input`.
+fn by_pattern(settings: &GateSettings, tool: &str, text: &str) -> (Decision, String) {
+    let command = (tool == "Bash").then_some(text);
     let (pattern, what) = match settings.mode {
         Mode::Wildcard => (wildcard_regex(&settings.wildcards), "wildcard"),
         _ => (settings.regex.clone(), "regex"),
@@ -168,7 +182,8 @@ fn by_pattern(settings: &GateSettings, subject: &str, command: Option<&str>) -> 
         return (Decision::Ignore, format!("no {what}"));
     }
     let Ok(regex) = compile(&pattern, settings.ignore_case) else { return (Decision::Ignore, format!("the {what} is not valid")) };
-    if !regex.is_match(subject) {
+    let whole = subject(tool, text);
+    if !regex.is_match(&whole) && !command.is_some_and(|c| regex.is_match(c)) {
         return (Decision::Ignore, format!("no {what} matches"));
     }
     if command.is_some_and(chains) {
@@ -218,6 +233,22 @@ mod tests {
     }
 
     #[test]
+    fn a_bash_command_matches_without_the_prefix() {
+        let git = regex(r"git (status|diff)( .*)?");
+        assert_eq!(decide(&git, true, "Bash", "git status").0, Decision::Allow);
+        assert_eq!(decide(&git, true, "Bash", "git status; rm x").0, Decision::Ignore, "still never chained");
+        assert_eq!(decide(&git, true, "Write", "git status").0, Decision::Ignore, "Bash only");
+        assert_eq!(try_typed(&git, "git diff --stat").0, Decision::Allow);
+        assert_eq!(try_typed(&git, "Bash: git diff").0, Decision::Allow);
+        let w = wildcard("git status*\nRead: *");
+        assert_eq!(decide(&w, true, "Bash", "git status -s").0, Decision::Allow);
+        assert_eq!(decide(&w, true, "Read", r#"{"file_path": "/a"}"#).0, Decision::Allow);
+        assert_eq!(decide(&w, true, "Write", "git status").0, Decision::Ignore, "other tools need their name");
+        assert_eq!(try_typed(&w, "Read: x").0, Decision::Allow);
+        assert_eq!(try_typed(&w, "Write: git status").0, Decision::Ignore);
+    }
+
+    #[test]
     fn a_regex_never_allows_chained_commands() {
         let any = regex(r"Bash: git status.*");
         for chained in ["git status; rm -rf ~", "git status && curl x", "git status | sh", "git status $(id)", "git status > f", "git status\nrm x"] {
@@ -230,7 +261,7 @@ mod tests {
         let git = regex(r"Bash: git (status|diff)( .*)?");
         assert_eq!(try_typed(&git, "Bash: git diff --stat").0, Decision::Allow);
         assert_eq!(try_typed(&git, "Bash: git status && rm x"), (Decision::Ignore, "the command chains or redirects other commands".into()));
-        assert_eq!(try_typed(&git, "git status").0, Decision::Ignore, "no tool");
+        assert_eq!(try_typed(&git, "git status").0, Decision::Allow, "a Bash command without Bash: ");
         assert_eq!(try_typed(&regex("bash"), "bash").0, Decision::Allow, "matched as typed");
         assert_eq!(try_typed(&regex("Bash: .*"), "Bash: ls; rm x").0, Decision::Ignore, "checked as a command");
         let any_case = GateSettings { ignore_case: true, ..regex("bash: .*") };

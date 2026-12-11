@@ -6,11 +6,11 @@
 
 Tray app that answers Claude's permission requests for you, by rules you choose:
 
-- **Claude Code requests**: Claude Code asks yesyesyes, through a local hook, before it asks you.
+- **HTTP**: Claude Code asks yesyesyes, through a local hook, before it asks you.
   yesyesyes allows everything, denies everything, allows what matches a regex, or leaves it to you.
-  A local LLM (Ollama or llama.cpp) can be tried as a judge.
+  A local LLM (Ollama) can be tried as a judge.
 - **Notifications**: presses a button on a notification (e.g. Claude Desktop's **Allow once**),
-  only for the apps and button labels you list.
+  only for the apps and button labels you list. Claude's **Allow once** is there from the start.
 
 Runs on macOS, Windows and Linux (GNOME). Everything stays on your computer.
 
@@ -44,7 +44,7 @@ To build it yourself, read on.
 - **Linux**: a C toolchain and the X11/Wayland headers, e.g. on Debian or Ubuntu
   `sudo apt install build-essential pkg-config libx11-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev`.
 - **Optional**: [Claude Code](https://docs.anthropic.com/en/docs/claude-code) for the hook, and
-  [Ollama](https://ollama.com) or [llama.cpp](https://github.com/ggml-org/llama.cpp) for the local LLM.
+  [Ollama](https://ollama.com) for the local LLM.
 
 ### Build and run
 
@@ -97,51 +97,52 @@ Add a `hooks` entry to `~/.claude/settings.json` (keep what is already there; if
 }
 ```
 
-Restart Claude Code. Then pick **Claude Code requests** in the yesyesyes window. While yesyesyes is
+Restart Claude Code. Then pick **HTTP** in the yesyesyes window. While yesyesyes is
 not running, off or set to ask, Claude Code asks you as usual.
 
 ## Use
 
 The tray icon is a Y in a ring; crossed out when off. Its menu has **Pause** / **Start** and
-**Configure…**, which opens the window. At its top, **Answer Claude through** picks one channel:
+**Configure…**, which opens the window. Its **Configuration** section, at the top, has
+**Launch at login**, **Turn off after** and **Answer Claude through**, which picks one channel:
 
 - **Off**: nothing is pressed or answered; matching notifications and requests still show in
-  Recent requests as *asked* (*ignored* in the log file). Pause in the tray menu is the same.
+  Prompt History as *asked* (*ignored* in the log file). Pause in the tray menu is the same.
 - **Notifications**: presses notification buttons by the rules below.
-- **Claude Code requests**: answers Claude Code before any prompt (see below); notifications
-  are left alone.
+- **HTTP**: answers Claude Code before any prompt (see below); notifications are left alone.
 
-**Turn off after … of inactivity** (next to it) turns yesyesyes off when no request comes for that
+**Turn off after … of inactivity** turns yesyesyes off when no request comes for that
 long, 1 hour by default, so it is not left answering by mistake; each request starts the wait over
 and the time it would turn off shows beside it. Pick **never** to keep it on.
 
-### Claude Code requests
+### HTTP
 
 Claude Code sends each permission request, whole, to yesyesyes (on this computer only), before
 any prompt or notification:
 
 - yesyesyes keeps the last 100 in memory: Claude Desktop cuts the text of its notifications, and
-  Recent requests show the whole request of the matching one.
-- with the channel **Claude Code requests**, yesyesyes answers. Pick how in the window:
-  - **Ignore** (default): you are asked as usual.
-  - **Allow everything**: no request is asked, whatever the command.
-  - **Deny everything**: Claude is told yesyesyes denied it.
-  - **Allow what matches a regex**: the regex must match the whole `Tool: input`, e.g.
-    `Bash: git (status|diff)( .*)?`; the rest is asked. A Bash command with `;` `&` `|` `` ` ``
+  Prompt History shows the whole request of the matching one.
+- with the channel **HTTP**, yesyesyes answers. Pick how in the window:
+  - **Ask me everything** (default): you are asked as usual.
+  - **Allow only what matches the regex**: the regex must match the whole request: a Bash
+    command as it is, e.g. `git (status|diff)( .*)?` (`Bash: ` in front works too), other tools
+    as `Tool: input`, e.g. `Read: .*`; the rest is asked. A Bash command with `;` `&` `|` `` ` ``
     `$(` `>` `<` or a new line is always asked. Upper and lower case match each other unless you
-    turn off **Ignore upper and lower case**. Type a request under it (e.g. `Bash: git status`)
-    to see what it would answer.
-  - **Allow what matches a wildcard**: one pattern per line, matched against the whole
-    `Tool: input`; `*` is any text and the rest is matched as written, e.g. `Bash: git status*`,
-    `Bash: cargo test*`, `Read: *`. Chained commands, case and **Test with** work as for the regex.
+    turn off **Ignore upper and lower case**. Type a request under it (e.g. `git status`, or
+    `Read: …` for another tool) to see what it would answer.
+  - **Allow only what matches the wildcard**: one pattern per line, matched like the regex;
+    `*` is any text and the rest is matched as written, e.g. `git status*`, `cargo test*`,
+    `Read: *`. Chained commands, case and **Test with** work as for the regex.
   - **Ask a local LLM**: for now only tried in the window; every request is still asked as usual.
     See [Local LLM](#local-llm).
-  - **Follow Claude's own opinion** (experiment): a Bash command ending with
+  - **Follow Claude's opinion** (suggested): a Bash command ending with
     `#CLAUDE_OPINION:ACCEPT` runs without asking; `#CLAUDE_OPINION:ASK`, no tag and other tools
     are asked. Claude rates its own requests and text it reads can make it write ACCEPT: not a
     safeguard. See [Claude's opinion](#claudes-opinion) for what to tell Claude.
+  - **Deny everything**: Claude is told yesyesyes denied it.
+  - **Allow everything** (dangerous): no request is asked, whatever the command.
 
-Each answer shows in Recent requests, with the name of the chat that asked, the option that gave
+Each answer shows in Prompt History, with the name of the chat that asked, the option that gave
 it and, for the local LLM and Claude's opinion, the model. The chat name and Claude's model are
 read from the session's transcript in `~/.claude` (nothing else of it). Nothing leaves the computer.
 
@@ -177,7 +178,11 @@ Only Bash commands carry the tag: file edits and other tools are always asked in
 ### Notifications
 
 A rule is the app name (as it appears in the notification) and the exact button label, e.g.
-app Claude, button Allow once. Every rule needs both.
+app Claude, button Allow once (the rule there from the start). Every rule needs both.
+
+Notifications always accept what Claude asks: its messages rarely fit in a notification and may be
+cut, so you cannot judge a command by what it shows. For more control use **HTTP**, if your
+company's policies allow Claude Code hooks.
 
 To find the exact names, show a notification and run `yesyesyes --dump` while it is on screen
 (on macOS: `build/yesyesyes.app/Contents/MacOS/yesyesyes --dump`). It prints what the app sees,
@@ -187,42 +192,43 @@ A rule on a destructive button (Merge, Delete…) presses it with no confirmatio
 
 ### Local LLM
 
-Install a server and a small model, for example:
+Install Ollama and a small model, for example:
 
 ```sh
 brew install ollama        # or the app from ollama.com
 ollama pull qwen3.5:4b
 ```
 
-or llama.cpp (`brew install llama.cpp`) with a GGUF model in a folder of your choice.
+In the window pick **Ask a local LLM**, then the model and the prompt (**Reset to default prompt**
+asks before it replaces yours). The **Ollama** line shows whether it is running (checked every few
+seconds; **Start Ollama** starts its app, or `ollama serve`, which then stops when yesyesyes quits).
+The **Model** line has the model (the refresh icon reads the list again) and, under it,
+**Load Model**: the model is never loaded on its own.
+Once loaded it shows the memory it uses and **Unload** frees it. Then type a request under
+**Test with**: the answer (allow or ask) shows with the model's reason.
 
-In the window pick **Ask a local LLM**, then the server (Ollama, or llama.cpp's `llama-server`),
-the model and the prompt, and type a request under **Test with**: the answer (allow or ask) shows
-with the model's reason. When the server is not running, **Start** starts it (the Ollama app,
-`ollama serve` or `llama-server` with one model at a time) and yesyesyes stops it when it quits.
+**Advanced config** holds the address (on this computer only), how long the model stays loaded,
+how long an answer may take and the temperature. Once loaded, yesyesyes refreshes the model while
+this mode is on and unloads it when you press **Unload**, pick another mode or quit. It never loads
+a model while Ollama holds another one: the window offers to unload them. The memory the model uses
+shows green, yellow (from 25% of the computer's memory) or red (from 50%).
 
-**Advanced config** holds the address (on this computer only), the models folder of llama-server,
-how long the model stays loaded, how long an answer may take and the temperature. yesyesyes loads
-the model while this mode is on, refreshes it while it runs and unloads it when you pick another
-mode or quit. It never loads a model while the server holds another one: the window offers to
-unload them. **Status** shows the memory the model uses, green, yellow (from 25% of the computer's
-memory) or red (from 50%). A `llama-server` you start yourself with `-m` keeps its own model.
-
-### Recent requests and the log file
+### Prompt History and the log file
 
 Each line shows the start of what Claude asked (the whole request when Claude Code sent it, else
 the notification text); click it to see all of it. **Chat** shows the requests of one Claude Code
 chat only, and the search field the ones with all the words you type (in the request, chat or
 option, in any case). The last 100 stay in memory only and are gone
 when you quit, unless you turn on **Save the log to a file** (off by default): then the file keeps
-the last 100 (the oldest are dropped) and Recent requests show them again at start.
+the last 100 (the oldest are dropped) and Prompt History shows them again at start.
 
 The log file has one JSON line per request (time, app, button, result, option, what Claude asked)
-and is readable by you only. By default it is `~/Library/Logs/yesyesyes/clicks.jsonl` (macOS, also
-shown in Console), `~/.local/state/yesyesyes/clicks.jsonl` (Linux) or
-`%LOCALAPPDATA%\yesyesyes\clicks.jsonl` (Windows); type another path in the window, or pick one
-with **Choose…**, to change it. The text may contain commands, paths or secrets: check it before
-sharing.
+and is readable by you only. By default it is `~/Library/Logs/yesyesyes/history.jsonl` (macOS, also
+shown in Console), `~/.local/state/yesyesyes/history.jsonl` (Linux) or
+`%LOCALAPPDATA%\yesyesyes\history.jsonl` (Windows), where a `clicks.jsonl` of older versions is
+renamed at start. Type another path in the window, or pick one with **Choose…**, to change it;
+**Use default path** asks before going back to the default. The text may contain commands, paths
+or secrets: check it before sharing.
 
 ### Settings
 
@@ -244,7 +250,7 @@ cargo clippy --target x86_64-unknown-linux-gnu --all-targets -- -D warnings
 - `src/backend`: one file per OS (macOS Accessibility API, Windows UI Automation, Linux AT-SPI
   over D-Bus).
 - `src/gate_server.rs`: the hook server on 127.0.0.1:47331. `src/llm_bridge.rs` and
-  `src/llm_server.rs`: talking to and starting the local LLM server.
+  `src/llm_server.rs`: talking to and starting Ollama.
 - `src/app.rs` and `src/app/`: the window. `src/tray.rs`: the tray icon. `src/icons.rs`: every
   icon, drawn in code.
 

@@ -12,6 +12,7 @@ mod login;
 mod macos_app;
 mod state;
 mod tray;
+mod updater;
 
 use crate::core::ConfigStore;
 use eframe::egui;
@@ -31,6 +32,9 @@ fn main() {
     if std::env::args().any(|a| a == "--dump") {
         std::process::exit(backend::dump());
     }
+    updater::after_start();
+    // Before the state reads the saved history back.
+    core::clicklog::rename_old_default();
     let state = state::State::new(ConfigStore::default_location());
     #[allow(unused_mut)]
     let mut options = eframe::NativeOptions {

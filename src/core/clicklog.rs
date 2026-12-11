@@ -6,7 +6,9 @@ use chrono::{DateTime, Local};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-const FILE: &str = "clicks.jsonl";
+const FILE: &str = "history.jsonl";
+/// The name of the default file in older versions.
+const OLD_FILE: &str = "clicks.jsonl";
 /// The file keeps the newest lines only.
 pub const MAX_LINES: usize = 100;
 /// Ids of the events read back, apart from the engine's and the server's.
@@ -22,6 +24,15 @@ pub fn default_path() -> PathBuf {
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let base = dirs::data_local_dir();
     base.unwrap_or_else(|| PathBuf::from(".")).join("yesyesyes").join(FILE)
+}
+
+/// Renames the default file of older versions to the new name, once, when only the old one exists.
+pub fn rename_old_default() {
+    let new = default_path();
+    let old = new.with_file_name(OLD_FILE);
+    if !new.exists() && old.is_file() {
+        let _ = std::fs::rename(old, new);
+    }
 }
 
 /// The path the user typed (a leading `~` is the home folder), or the default one.

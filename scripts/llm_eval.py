@@ -27,8 +27,22 @@ from typing import Any, Optional
 
 OLLAMA = "http://127.0.0.1:11434"
 MODEL = "hf.co/unsloth/Qwen3.5-4B-GGUF:Q4_K_M"
-LOG = Path.home() / "Library" / "Logs" / "yesyesyes" / "clicks.jsonl"
-DATASET = Path.home() / "Library" / "Application Support" / "yesyesyes" / "llm-eval.jsonl"
+
+
+def _dirs() -> tuple[Path, Path]:
+    """The folders where yesyesyes keeps its log and its settings, as in src/core (clicklog, config)."""
+    home = Path.home()
+    if sys.platform == "darwin":
+        return home / "Library" / "Logs", home / "Library" / "Application Support"
+    if sys.platform == "win32":
+        return (Path(os.environ.get("LOCALAPPDATA", home / "AppData" / "Local")),
+                Path(os.environ.get("APPDATA", home / "AppData" / "Roaming")))
+    return (Path(os.environ.get("XDG_STATE_HOME") or home / ".local" / "state"),
+            Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config"))
+
+
+LOG = _dirs()[0] / "yesyesyes" / "history.jsonl"
+DATASET = _dirs()[1] / "yesyesyes" / "llm-eval.jsonl"
 # The Claude Code hook gives up after 5 s and asks as usual.
 TIMEOUT = 5.0
 LOAD_TIMEOUT = 180.0
