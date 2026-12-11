@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - The window starts with a **Configuration** section; the Claude Code channel is now **HTTP**, its
   options reordered and renamed, with **Follow Claude's opinion** suggested.
