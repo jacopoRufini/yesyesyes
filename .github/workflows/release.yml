@@ -25,7 +25,7 @@ jobs:
       # Turns on the updater (src/updater.rs): only release builds update themselves.
       YESYESYES_RELEASE: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Check the tag matches Cargo.toml
         shell: bash
