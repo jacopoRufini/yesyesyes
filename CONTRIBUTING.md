@@ -12,7 +12,7 @@ Thanks for helping. Bug reports, ideas and pull requests are welcome.
 
 ## Build and check
 
-See [Build from source](README.md#build-from-source) and [Develop](README.md#develop):
+See [Build and develop](README.md#build-and-develop):
 
 ```sh
 cargo test
